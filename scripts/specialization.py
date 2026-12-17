@@ -5,9 +5,8 @@ Team decisions this module follows:
     * Only papers from 2021 on are used: earlier papers have no OpenReview author ids,
       so authors can only be matched by name and namesakes get merged.
       Every author (the PI included) is identified by their OpenReview id.
-    * A resubmitted paper is kept only once: the accepted version if there is one,
-      otherwise the latest version ("accepted_or_latest"). The alternative is to drop
-      every paper that belongs to a chain of resubmissions ("drop_all").
+    * Every paper that belongs to a chain of resubmissions is dropped, so no version
+      is chosen by its decision.
 
 The PI of a paper is its last listed author. For a paper by PI `a` submitted in
 year `t`, the PI's history H(a, t) is every paper in which `a` appears (in any
@@ -16,8 +15,7 @@ never part of the history.
 
 Measures computed for each PI paper with at least k = 4 prior papers (inspired by Hill et al., 2025):
     pivot        1 - cos(paper, mean of the k = 4 prior papers most similar to it)
-    pivot_recent same 4 papers, each weighted by its age (half-life of 2 years); a check
-    pivot_all    1 - cos(paper, mean of all prior papers); the earlier definition, a check
+    pivot_all    1 - cos(paper, mean of all prior papers); a check
 
 All embeddings are L2-normalised first, so a dot product is a cosine similarity.
 """
@@ -108,25 +106,10 @@ def find_resubmission_chains(
     return pd.Series(chain_of_row[papers.index], index=papers.index, name="chain")
 
 
-def resubmissions_to_drop(papers: pd.DataFrame, chain: pd.Series, rule: str = "accepted_or_latest") -> set:
-    """
-    Chooses which papers in chains of resubmissions to leave out.
-
-    rule = "accepted_or_latest": keep the accepted version if there is one, otherwise the
-                                 latest one (the team's rule).
-    rule = "drop_all":           leave out every paper that is part of a chain.
-    """
+def resubmissions_to_drop(papers: pd.DataFrame, chain: pd.Series) -> set:
+    """Every paper that is part of a chain of resubmissions; all of them are left out."""
     chain_size = chain.map(chain.value_counts())
-    in_chain = papers[chain_size > 1].assign(chain=chain)
-
-    if rule == "accepted_or_latest":
-        kept = in_chain.sort_values(["accepted", "year"]).groupby("chain").tail(1).index
-    elif rule == "drop_all":
-        kept = []
-    else:
-        raise ValueError(f"Unknown rule: {rule}")
-
-    return set(in_chain.index) - set(kept)
+    return set(papers.index[chain_size > 1])
 
 
 # ---------------------------------------------------------------------------
@@ -156,24 +139,23 @@ def build_author_papers(papers: pd.DataFrame, drop: set) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 # Measures
 # ---------------------------------------------------------------------------
-def cosine_distance_to_mean(paper: np.ndarray, prior: np.ndarray, weights: np.ndarray | None = None) -> float:
-    """1 - cosine similarity between a paper and the (weighted) mean of prior papers."""
-    centroid = np.average(prior, axis=0, weights=weights)
+def cosine_distance_to_mean(paper: np.ndarray, prior: np.ndarray) -> float:
+    """1 - cosine similarity between a paper and the mean of prior papers."""
+    centroid = prior.mean(axis=0)
     centroid = centroid / np.linalg.norm(centroid)
     return 1.0 - paper @ centroid
 
 
-def cosine_distance_to_closest(paper: np.ndarray, prior: np.ndarray, k: int = 5,
-                               weights: np.ndarray | None = None) -> float:
+def cosine_distance_to_closest(paper: np.ndarray, prior: np.ndarray, k: int) -> float:
     """
-    1 - cosine similarity between a paper and the (weighted) mean of its k most similar prior papers.
+    1 - cosine similarity between a paper and the mean of its k most similar prior papers.
 
     Why the k closest instead of all prior papers: a PI who works on two distant topics has a
     mean that sits between them, so a paper squarely in one of their topics would still look like
-    a pivot. With k or fewer prior papers, all of them are used.
+    a pivot. Callers only use it when there are at least k prior papers.
     """
     closest = np.argsort(prior @ paper)[::-1][:k]
-    return cosine_distance_to_mean(paper, prior[closest], None if weights is None else weights[closest])
+    return cosine_distance_to_mean(paper, prior[closest])
 
 
 def closest_pivots(author_papers: pd.DataFrame, embeddings: np.ndarray, ks: list[int]) -> pd.DataFrame:
@@ -200,19 +182,16 @@ def closest_pivots(author_papers: pd.DataFrame, embeddings: np.ndarray, ks: list
 def compute_pi_measures(
     author_papers: pd.DataFrame,
     embeddings: np.ndarray,
-    recency_half_life: float = 2.0,
     k_closest: int = 4,
 ) -> pd.DataFrame:
     """
     Computes the specialization measures for every paper, from the point of view of its PI.
 
     Output: one row per PI paper with
-        paper_idx, pi_id, year, n_prior, career_years (years since the PI's first paper here),
-        pivot, pivot_recent, pivot_all.
+        paper_idx, pi_id, year, n_prior, pivot, pivot_all.
     Measures are NaN when the PI has fewer than k_closest prior papers, so every pivot
     is built from exactly k_closest papers.
     """
-    decay = np.log(2.0) / recency_half_life
     records = []
 
     for author_id, group in author_papers.groupby("author_id"):
@@ -221,7 +200,6 @@ def compute_pi_measures(
 
         paper_indices = group["paper_idx"].to_numpy()
         years = group["year"].to_numpy()
-        first_year = years.min()
         pi_papers = group[group["is_pi"]]
 
         for paper_idx, year in zip(pi_papers["paper_idx"], pi_papers["year"]):
@@ -234,17 +212,12 @@ def compute_pi_measures(
                 "pi_id": author_id,
                 "year": year,
                 "n_prior": len(prior),
-                "career_years": year - first_year,
                 "pivot": np.nan,
-                "pivot_recent": np.nan,
                 "pivot_all": np.nan,
             }
 
             if len(prior) >= k_closest:
-                prior_age = year - years[is_prior]
-                recency_weights = np.exp(-decay * prior_age)
                 record["pivot"] = cosine_distance_to_closest(paper, prior, k_closest)
-                record["pivot_recent"] = cosine_distance_to_closest(paper, prior, k_closest, weights=recency_weights)
                 record["pivot_all"] = cosine_distance_to_mean(paper, prior)
 
             records.append(record)
