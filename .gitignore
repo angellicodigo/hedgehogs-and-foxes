@@ -8,3 +8,6 @@ __pycache__/
 master.parquet
 
 .DS_Store
+
+/figures/
+/data/

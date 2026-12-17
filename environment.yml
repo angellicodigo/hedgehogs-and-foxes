@@ -8,18 +8,12 @@ dependencies:
   - numpy
   - scipy
   - matplotlib
-  - seaborn
-  - scikit-learn
   - statsmodels
+  - pytorch
   - ipykernel
   - notebook
   - pip
   - pip:
-      - torch
       - datasets
-      - sentence-transformers
       - transformers
-      - openTSNE
-      - python-dotenv
       - tqdm
-      - openreview-py

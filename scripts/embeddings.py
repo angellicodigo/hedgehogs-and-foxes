@@ -12,7 +12,11 @@ def mean_pooling(token_embeds, attention_mask):
     token_embeds : torch of shape (n_documents, 512, 768)
         First element of model_output contains all token embeddings (model_output[0])
     attention_mask : inputs["attention_mask"], inputs being the output of the tokenizer
-    
+
+    Returns
+    -------
+    torch.Tensor
+        Mean-pooled embeddings of shape (n_documents, 768).
     """
     input_mask_expanded = (
         attention_mask.unsqueeze(-1).expand(token_embeds.size()).float()
@@ -32,7 +36,11 @@ def sep_pooling(token_embeds, attention_mask):
     token_embeds : torch of shape (n_documents, 512, 768)
         First element of model_output contains all token embeddings (model_output[0])
     attention_mask : inputs["attention_mask"], inputs being the output of the tokenizer
-    
+
+    Returns
+    -------
+    torch.Tensor
+        [SEP] token embeddings of shape (n_documents, 768).
     """
     ix = attention_mask.sum(1) - 1
     ix0 = torch.arange(attention_mask.size(0))
